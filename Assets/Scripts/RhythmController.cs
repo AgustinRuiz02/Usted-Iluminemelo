@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.SceneManagement;
 using UnityEngine.Serialization;
 
 public class RhythmLaneController : MonoBehaviour
@@ -32,6 +31,9 @@ public class RhythmLaneController : MonoBehaviour
         public float pendingTime;
     }
 
+    // Personajes que forman una seguidilla rápida de notas individuales.
+    private List<RhythmCharacter> pendingSequence = new List<RhythmCharacter>();
+
     [Header("Personajes")]
     public RhythmCharacter aura;
     public RhythmCharacter nyx;
@@ -43,20 +45,11 @@ public class RhythmLaneController : MonoBehaviour
     private RhythmCharacter[] characters;
 
     // =====================================================
-    // PANTALLAS PREVIAS Y FINALES
+    // CONTROL DE PANTALLAS
     // =====================================================
 
-    [Header("Paneles de navegación")]
-    public GameObject comicPanel;
-    public GameObject loadingPanel;
-    public GameObject tutorialPanel;
-
-    [Header("Paneles de resultados")]
-    public GameObject victoryPanel;
-    public GameObject defeatPanel;
-
-    [Header("Nombre de la escena del menú")]
-    public string menuSceneName = "Menu";
+    [Header("Control de pantallas")]
+    public GameScreenController screenController;
 
     // =====================================================
     // ELEMENTOS DEL GAMEPLAY
@@ -66,9 +59,15 @@ public class RhythmLaneController : MonoBehaviour
     public RectTransform laneArea;
     public Slider progressBar;
     public Text scoreText;
-    public Text livesText;
-    public Text timerText;
+    public Text livesText; // Se conserva por compatibilidad, pero el contador visual lo reemplaza.
     public Text comboText;
+
+    [Header("Contador visual de vidas")]
+    public RectTransform livesContainer;
+    [Tooltip("Asignar los cinco Image en orden: Life1, Life2, Life3, Life4, Life5.")]
+    public Image[] lifeIcons;
+    public Sprite activeLifeSprite;
+    public Sprite inactiveLifeSprite;
 
     // =====================================================
     // CONFIGURACIÓN DE NOTAS
@@ -82,30 +81,52 @@ public class RhythmLaneController : MonoBehaviour
 
     [FormerlySerializedAs("spawnInterval")]
     [Min(0.1f)]
-    [Tooltip("Intervalo entre poses durante el primer minuto.")]
-    public float stage1SpawnInterval = 1.3f;
+    [Tooltip("Intervalo entre poses durante la primera fase (0-30 s).")]
+    public float stage1SpawnInterval = 2f;
 
     [Min(0.1f)]
-    [Tooltip("Intervalo entre poses durante el segundo minuto.")]
-    public float stage2SpawnInterval = 1.1f;
+    [Tooltip("Intervalo entre poses durante la segunda fase (30-60 s).")]
+    public float stage2SpawnInterval = 1.5f;
 
     [Min(0.1f)]
-    [Tooltip("Intervalo entre poses durante el tercer minuto.")]
-    public float stage3SpawnInterval = 0.95f;
+    [Tooltip("Intervalo entre poses durante la tercera fase (60-90 s).")]
+    public float stage3SpawnInterval = 1.25f;
 
     public float noteSize = 40f;
     public float hitWindowPixels = 45f;
 
     private float currentSpawnInterval = 1.3f;
 
-    [Header("Poses combinadas")]
+    [Header("Poses combinadas (dos colores simultáneos)")]
     [Range(0f, 1f)]
-    public float combinedNoteChance = 0.25f;
+    [Tooltip("Probabilidad de una pose de dos colores simultáneos. Se mantiene baja.")]
+    public float combinedNoteChance = 0.08f;
 
     public int pointsPerCombinedHit = 100;
 
-    [Tooltip("Tiempo máximo entre las dos teclas.")]
+    [Tooltip("Tiempo máximo entre las dos teclas de una pose combinada.")]
     public float chordWindow = 0.15f;
+
+    [Header("Seguidillas rápidas (notas individuales consecutivas)")]
+    [Range(0f, 1f)]
+    [Tooltip("Probabilidad de iniciar una seguidilla durante la fase 1 (0-30 s).")]
+    public float stage1SequenceChance = 0.02f;
+
+    [Range(0f, 1f)]
+    [Tooltip("Probabilidad de iniciar una seguidilla durante la fase 2 (30-60 s).")]
+    public float stage2SequenceChance = 0.10f;
+
+    [Range(0f, 1f)]
+    [Tooltip("Probabilidad de iniciar una seguidilla durante la fase 3 (60-90 s).")]
+    public float stage3SequenceChance = 0.18f;
+
+    [Range(0f, 1f)]
+    [Tooltip("Probabilidad de que la seguidilla tenga tres notas en lugar de dos.")]
+    public float tripleSequenceChance = 0.35f;
+
+    [Min(0.1f)]
+    [Tooltip("Tiempo entre notas de una misma seguidilla.")]
+    public float rapidSequenceSpawnInterval = 0.45f;
 
     private List<RhythmNote> activeNotes = new List<RhythmNote>();
 
@@ -117,10 +138,10 @@ public class RhythmLaneController : MonoBehaviour
 
     [Header("Configuración del nivel")]
     [Tooltip("Duración total de la partida en segundos.")]
-    public float levelDuration = 180f;
+    public float levelDuration = 90f;
 
     [Tooltip("Duración de cada etapa de dificultad en segundos.")]
-    public float difficultyStageDuration = 60f;
+    public float difficultyStageDuration = 30f;
 
     public int maxLives = 5;
     public int pointsPerHit = 50;
@@ -133,14 +154,6 @@ public class RhythmLaneController : MonoBehaviour
 
     private bool gameStarted = false;
     private bool levelFinished = false;
-
-    // =====================================================
-    // RESULTADOS
-    // =====================================================
-
-    [Header("Textos de resultados")]
-    public Text victoryScoreText;
-    public Text defeatScoreText;
 
     // =====================================================
     // REACCIONES VISUALES
@@ -180,9 +193,13 @@ public class RhythmLaneController : MonoBehaviour
             ray
         };
 
-        RestoreCharacterColors();
+        InitializeLivesUI();
 
-        ShowComicScreen();
+        // El contador numérico anterior queda reemplazado por los cristales.
+        if (livesText != null)
+            livesText.gameObject.SetActive(false);
+
+        RestoreCharacterColors();
 
         UpdateUI();
     }
@@ -212,7 +229,9 @@ public class RhythmLaneController : MonoBehaviour
 
         spawnTimer += Time.deltaTime;
 
-        if (spawnTimer >= currentSpawnInterval)
+        float requiredSpawnInterval = GetRequiredSpawnInterval();
+
+        if (spawnTimer >= requiredSpawnInterval)
         {
             SpawnNote();
             spawnTimer = 0f;
@@ -247,77 +266,6 @@ public class RhythmLaneController : MonoBehaviour
     }
 
     // =====================================================
-    // NAVEGACIÓN ENTRE PANELES
-    // =====================================================
-
-    private void ShowComicScreen()
-    {
-        gameStarted = false;
-        levelFinished = false;
-
-        SetPanel(comicPanel, true);
-        SetPanel(loadingPanel, false);
-        SetPanel(tutorialPanel, false);
-
-        SetPanel(victoryPanel, false);
-        SetPanel(defeatPanel, false);
-
-        SetGameplayUI(false);
-    }
-
-    public void OnComicContinue()
-    {
-        SetPanel(comicPanel, false);
-        SetPanel(loadingPanel, true);
-    }
-
-    public void OnLoadingContinue()
-    {
-        SetPanel(loadingPanel, false);
-        SetPanel(tutorialPanel, true);
-    }
-
-    public void OnTutorialContinue()
-    {
-        SetPanel(tutorialPanel, false);
-
-        SetGameplayUI(true);
-
-        StartGame();
-    }
-
-    private void SetPanel(GameObject panel, bool state)
-    {
-        if (panel != null)
-            panel.SetActive(state);
-    }
-
-    // =====================================================
-    // MOSTRAR / OCULTAR GAMEPLAY
-    // =====================================================
-
-    private void SetGameplayUI(bool state)
-    {
-        if (laneArea != null)
-            laneArea.gameObject.SetActive(state);
-
-        if (progressBar != null)
-            progressBar.gameObject.SetActive(state);
-
-        if (scoreText != null)
-            scoreText.gameObject.SetActive(state);
-
-        if (livesText != null)
-            livesText.gameObject.SetActive(state);
-
-        if (timerText != null)
-            timerText.gameObject.SetActive(state);
-
-        if (comboText != null)
-            comboText.gameObject.SetActive(state);
-    }
-
-    // =====================================================
     // INICIAR PARTIDA
     // =====================================================
 
@@ -331,6 +279,7 @@ public class RhythmLaneController : MonoBehaviour
 
         elapsedTime = 0f;
         spawnTimer = 0f;
+        pendingSequence.Clear();
 
         gameStarted = true;
         levelFinished = false;
@@ -353,17 +302,16 @@ public class RhythmLaneController : MonoBehaviour
     }
 
     // =====================================================
-    // VOLVER AL MENÚ
-    // =====================================================
-
-    public void ReturnToMenu()
-    {
-        SceneManager.LoadScene(menuSceneName);
-    }
-
-    // =====================================================
     // GENERAR NOTAS
     // =====================================================
+
+    private float GetRequiredSpawnInterval()
+    {
+        if (pendingSequence.Count > 0)
+            return Mathf.Max(0.1f, rapidSequenceSpawnInterval);
+
+        return Mathf.Max(0.1f, currentSpawnInterval);
+    }
 
     private void SpawnNote()
     {
@@ -373,56 +321,135 @@ public class RhythmLaneController : MonoBehaviour
         if (characters.Length < 2)
             return;
 
+        // Si una seguidilla está en curso, generar la siguiente nota individual.
+        if (pendingSequence.Count > 0)
+        {
+            RhythmCharacter nextCharacter = pendingSequence[0];
+            pendingSequence.RemoveAt(0);
+            CreateSingleNote(nextCharacter);
+            return;
+        }
+
+        // Las seguidillas tienen prioridad sobre las poses simultáneas.
+        if (Random.value < GetCurrentSequenceChance())
+        {
+            PrepareSequence();
+            return;
+        }
+
+        // Las poses de dos colores simultáneos conservan una probabilidad baja.
+        if (Random.value < combinedNoteChance)
+        {
+            CreateCombinedNote();
+            return;
+        }
+
+        RhythmCharacter character =
+            characters[Random.Range(0, characters.Length)];
+
+        CreateSingleNote(character);
+    }
+
+    private float GetCurrentSequenceChance()
+    {
+        float stageDuration = Mathf.Max(1f, difficultyStageDuration);
+
+        if (elapsedTime < stageDuration)
+            return stage1SequenceChance;
+
+        if (elapsedTime < stageDuration * 2f)
+            return stage2SequenceChance;
+
+        return stage3SequenceChance;
+    }
+
+    private void PrepareSequence()
+    {
+        if (characters == null || characters.Length < 2)
+            return;
+
+        int sequenceLength =
+            (characters.Length >= 3 && Random.value < tripleSequenceChance)
+            ? 3
+            : 2;
+
+        // Mezclar personajes para que la seguidilla use colores diferentes.
+        List<RhythmCharacter> availableCharacters =
+            new List<RhythmCharacter>(characters);
+
+        for (int i = availableCharacters.Count - 1; i > 0; i--)
+        {
+            int randomIndex = Random.Range(0, i + 1);
+
+            RhythmCharacter temp = availableCharacters[i];
+            availableCharacters[i] = availableCharacters[randomIndex];
+            availableCharacters[randomIndex] = temp;
+        }
+
+        pendingSequence.Clear();
+
+        for (int i = 0; i < sequenceLength; i++)
+            pendingSequence.Add(availableCharacters[i]);
+
+        // La primera nota de la seguidilla aparece ahora.
+        RhythmCharacter firstCharacter = pendingSequence[0];
+        pendingSequence.RemoveAt(0);
+        CreateSingleNote(firstCharacter);
+    }
+
+    private void CreateSingleNote(RhythmCharacter character)
+    {
+        if (character == null)
+            return;
+
         Image newNote = Instantiate(notePrefab, laneArea);
 
         RectTransform noteRect = newNote.rectTransform;
-
         noteRect.sizeDelta = new Vector2(noteSize, noteSize);
 
         float spawnX = laneArea.rect.width / 2f + noteSize;
-
         noteRect.anchoredPosition = new Vector2(spawnX, 0f);
 
         RhythmNote rhythmNote = new RhythmNote();
-
         rhythmNote.rectTransform = noteRect;
         rhythmNote.image = newNote;
+        rhythmNote.character = character;
 
-        bool createCombinedNote =
-            Random.value < combinedNoteChance;
-
-        if (createCombinedNote)
-        {
-            int firstIndex = Random.Range(0, characters.Length);
-
-            int secondIndex = Random.Range(0, characters.Length - 1);
-
-            if (secondIndex >= firstIndex)
-                secondIndex++;
-
-            rhythmNote.character = characters[firstIndex];
-            rhythmNote.character2 = characters[secondIndex];
-
-            CreateCombinedVisual(
-                newNote,
-                rhythmNote.character.noteColor,
-                rhythmNote.character2.noteColor
-            );
-        }
-        else
-        {
-            rhythmNote.character =
-                characters[Random.Range(0, characters.Length)];
-
-            newNote.color = rhythmNote.character.noteColor;
-        }
-
+        newNote.color = character.noteColor;
         activeNotes.Add(rhythmNote);
     }
 
-    // =====================================================
-    // VISUAL DE DOS MITADES
-    // =====================================================
+    private void CreateCombinedNote()
+    {
+        Image newNote = Instantiate(notePrefab, laneArea);
+
+        RectTransform noteRect = newNote.rectTransform;
+        noteRect.sizeDelta = new Vector2(noteSize, noteSize);
+
+        float spawnX = laneArea.rect.width / 2f + noteSize;
+        noteRect.anchoredPosition = new Vector2(spawnX, 0f);
+
+        RhythmNote rhythmNote = new RhythmNote();
+        rhythmNote.rectTransform = noteRect;
+        rhythmNote.image = newNote;
+
+        int firstIndex = Random.Range(0, characters.Length);
+        int secondIndex = Random.Range(0, characters.Length - 1);
+
+        if (secondIndex >= firstIndex)
+            secondIndex++;
+
+        rhythmNote.character = characters[firstIndex];
+        rhythmNote.character2 = characters[secondIndex];
+
+        CreateCombinedVisual(
+            newNote,
+            rhythmNote.character.noteColor,
+            rhythmNote.character2.noteColor
+        );
+
+        activeNotes.Add(rhythmNote);
+    }
 
     private void CreateCombinedVisual(
         Image rootImage,
@@ -868,6 +895,79 @@ public class RhythmLaneController : MonoBehaviour
     }
 
     // =====================================================
+    // CONTADOR VISUAL DE VIDAS
+    // =====================================================
+
+    private void InitializeLivesUI()
+    {
+        // Si no se asignó el array manualmente, tomar los Image
+        // que estén dentro de LivesContainer, respetando el orden de la jerarquía.
+        if ((lifeIcons == null || lifeIcons.Length == 0) &&
+            livesContainer != null)
+        {
+            lifeIcons = livesContainer.GetComponentsInChildren<Image>(true);
+        }
+
+        if (lifeIcons == null || lifeIcons.Length == 0)
+        {
+            Debug.LogWarning(
+                "No se encontraron los cristales del contador de vidas. " +
+                "Asigná los Life1-Live5 en Life Icons o colocá sus Image dentro de LivesContainer."
+            );
+            return;
+        }
+
+        if (activeLifeSprite == null || inactiveLifeSprite == null)
+        {
+            Debug.LogWarning(
+                "Faltan asignar los sprites de cristal encendido y apagado."
+            );
+        }
+
+        UpdateLivesDisplay();
+    }
+
+    private void UpdateLivesDisplay()
+    {
+        if (lifeIcons == null)
+            return;
+
+        for (int i = 0; i < lifeIcons.Length; i++)
+        {
+            Image lifeIcon = lifeIcons[i];
+
+            if (lifeIcon == null)
+                continue;
+
+            // Ocultar iconos que excedan la cantidad máxima de vidas.
+            bool isWithinMaxLives = i < maxLives;
+            lifeIcon.gameObject.SetActive(isWithinMaxLives);
+
+            if (!isWithinMaxLives)
+                continue;
+
+            if (activeLifeSprite != null && inactiveLifeSprite != null)
+            {
+                lifeIcon.sprite = (i < lives)
+                    ? activeLifeSprite
+                    : inactiveLifeSprite;
+            }
+
+            lifeIcon.preserveAspect = true;
+            lifeIcon.raycastTarget = false;
+        }
+
+        if (maxLives > lifeIcons.Length)
+        {
+            Debug.LogWarning(
+                "La cantidad máxima de vidas (" + maxLives +
+                ") supera la cantidad de cristales asignados (" +
+                lifeIcons.Length + ")."
+            );
+        }
+    }
+
+    // =====================================================
     // ACTUALIZAR INTERFAZ
     // =====================================================
 
@@ -876,17 +976,7 @@ public class RhythmLaneController : MonoBehaviour
         if (scoreText != null)
             scoreText.text = "Puntaje: " + score.ToString();
 
-        if (livesText != null)
-            livesText.text = "Vidas: " + lives.ToString();
-
-        if (timerText != null)
-        {
-            float remainingTime =
-                Mathf.Max(0f, levelDuration - elapsedTime);
-
-            timerText.text = "Tiempo: " +
-                Mathf.CeilToInt(remainingTime).ToString();
-        }
+        UpdateLivesDisplay();
 
         if (comboText != null)
             comboText.text = "Combo: x" + combo.ToString();
@@ -926,50 +1016,18 @@ public class RhythmLaneController : MonoBehaviour
         successReaction = false;
 
         RestoreCharacterColors();
+        UpdateUI();
 
-        SetPanel(comicPanel, false);
-        SetPanel(loadingPanel, false);
-        SetPanel(tutorialPanel, false);
-
-        SetGameplayUI(false);
-
-        SetPanel(victoryPanel, victory);
-        SetPanel(defeatPanel, !victory);
-
-        if (victory)
+        if (screenController != null)
         {
-            if (victoryScoreText != null)
-            {
-                victoryScoreText.text =
-                    "Puntaje final: " + score.ToString();
-
-                Debug.Log("Puntaje final asignado: " + score);
-            }
-            else
-            {
-                Debug.LogWarning(
-                    "Victory Score Text no está asignado en el Inspector."
-                );
-            }
+            screenController.ShowResult(victory, score);
         }
         else
         {
-            if (defeatScoreText != null)
-            {
-                defeatScoreText.text =
-                    "Puntaje final: " + score.ToString();
-
-                Debug.Log("Puntaje final asignado: " + score);
-            }
-            else
-            {
-                Debug.LogWarning(
-                    "Defeat Score Text no está asignado en el Inspector."
-                );
-            }
+            Debug.LogWarning(
+                "GameScreenController no está asignado en RhythmLaneController."
+            );
         }
-
-        UpdateUI();
     }
 
     // =====================================================
@@ -985,5 +1043,6 @@ public class RhythmLaneController : MonoBehaviour
         }
 
         activeNotes.Clear();
+        pendingSequence.Clear();
     }
 }
