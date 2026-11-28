@@ -19,10 +19,22 @@ public class RhythmLaneController : MonoBehaviour
         public SpriteRenderer sprite;
     }
 
+    public enum HandPose
+    {
+        None = -1,
+        BothDown = 0,
+        BothUp = 1,
+        RightUp = 2,
+        LeftUp = 3
+    }
+
     private class RhythmNote
     {
         public RectTransform rectTransform;
-        public Image image;
+        public DiamondNoteGraphic graphic;
+
+        public Image handPoseIcon;
+        public HandPose handPose = HandPose.None;
 
         public RhythmCharacter character;
         public RhythmCharacter character2;
@@ -31,8 +43,8 @@ public class RhythmLaneController : MonoBehaviour
         public float pendingTime;
     }
 
-    // Personajes que forman una seguidilla rápida de notas individuales.
-    private List<RhythmCharacter> pendingSequence = new List<RhythmCharacter>();
+    private List<RhythmCharacter> pendingSequence =
+        new List<RhythmCharacter>();
 
     [Header("Personajes")]
     public RhythmCharacter aura;
@@ -40,9 +52,208 @@ public class RhythmLaneController : MonoBehaviour
     public RhythmCharacter pulse;
     public RhythmCharacter ray;
 
+    [Header("Cristy original")]
     public SpriteRenderer cristySprite;
+    public Animator cristyAnimator;
 
     private RhythmCharacter[] characters;
+
+    // =====================================================
+    // ILUMINACIÓN DE LA PLATAFORMA
+    // =====================================================
+
+    [System.Serializable]
+    public class PlatformZoneVisual
+    {
+        [Tooltip("SpriteRenderer del triángulo de la plataforma.")]
+        public SpriteRenderer sprite;
+
+        [Range(0f, 1f)]
+        [Tooltip("Opacidad del triángulo cuando está en reposo.")]
+        public float standbyAlpha = 0.20f;
+
+        [Range(0f, 1f)]
+        [Tooltip("Opacidad máxima cuando se ilumina.")]
+        public float successAlpha = 1f;
+
+        [Min(0.05f)]
+        [Tooltip("Duración del destello de acierto.")]
+        public float successDuration = 0.45f;
+
+        [Tooltip("Color del destello cuando se produce un error.")]
+        public Color missColor = Color.white;
+
+        [Range(0f, 1f)]
+        [Tooltip("Opacidad durante el parpadeo de error.")]
+        public float missAlpha = 0.9f;
+
+        // NUEVO: guarda el color original configurado en Inspector.
+        [System.NonSerialized]
+        private Color originalColor;
+
+        [System.NonSerialized]
+        private float timer;
+
+        [System.NonSerialized]
+        private bool successActive;
+
+        [System.NonSerialized]
+        private bool missActive;
+
+        [System.NonSerialized]
+        private float missDuration;
+
+        public void Initialize()
+        {
+            timer = 0f;
+            successActive = false;
+            missActive = false;
+
+            // NUEVO: conservar el color RGB del SpriteRenderer.
+            if (sprite != null)
+            {
+                originalColor = sprite.color;
+            }
+
+            ApplyStandby();
+        }
+
+        public void TriggerSuccess()
+        {
+            if (sprite == null)
+                return;
+
+            successActive = true;
+            missActive = false;
+
+            timer = successDuration;
+        }
+
+        public void TriggerMiss(float duration)
+        {
+            if (sprite == null)
+                return;
+
+            successActive = false;
+            missActive = true;
+
+            timer = duration;
+            missDuration = duration;
+        }
+
+        public void UpdateVisual(float deltaTime, float blinkInterval)
+        {
+            if (sprite == null)
+                return;
+
+            if (successActive)
+            {
+                timer -= deltaTime;
+
+                float progress = 1f -
+                    Mathf.Clamp01(timer / Mathf.Max(0.05f, successDuration));
+
+                float alpha = Mathf.Lerp(
+                    successAlpha,
+                    standbyAlpha,
+                    progress
+                );
+
+                // NUEVO: mantener el color original durante el acierto.
+                Color color = originalColor;
+                color.a = alpha;
+                sprite.color = color;
+
+                if (timer <= 0f)
+                {
+                    successActive = false;
+                    ApplyStandby();
+                }
+
+                return;
+            }
+
+            if (missActive)
+            {
+                timer -= deltaTime;
+
+                float elapsed = missDuration - timer;
+
+                bool visible =
+                    Mathf.FloorToInt(elapsed / Mathf.Max(0.01f, blinkInterval)) % 2 == 0;
+
+                if (visible)
+                {
+                    Color color = missColor;
+                    color.a = missAlpha;
+                    sprite.color = color;
+                }
+                else
+                {
+                    ApplyStandby();
+                }
+
+                if (timer <= 0f)
+                {
+                    missActive = false;
+                    ApplyStandby();
+                }
+            }
+        }
+
+        public void ApplyStandby()
+        {
+            if (sprite == null)
+                return;
+
+            // NUEVO: conservar RGB y modificar solamente la transparencia.
+            Color color = originalColor;
+            color.a = standbyAlpha;
+
+            sprite.color = color;
+        }
+    }
+
+    [Header("Iluminación de los sectores de la plataforma")]
+
+    public PlatformZoneVisual auraPlatformZone;
+    public PlatformZoneVisual nyxPlatformZone;
+    public PlatformZoneVisual pulsePlatformZone;
+    public PlatformZoneVisual rayPlatformZone;
+
+    private PlatformZoneVisual[] platformZones;
+
+    // =====================================================
+    // POSES DE BRAZOS
+    // =====================================================
+
+    [Header("Sistema de poses de brazos")]
+
+    public bool useHandPoses = true;
+
+    [Range(0f, 1f)]
+    [Tooltip("Probabilidad de pose de brazos en notas simples normales.")]
+    public float handPoseChance = 0.45f;
+
+    [Header("Iconos de poses para las notas")]
+    public Sprite iconBothDown;
+    public Sprite iconBothUp;
+    public Sprite iconRightUp;
+    public Sprite iconLeftUp;
+
+    [Header("Sprites completos de Cristy para las poses")]
+    public Sprite cristyBothDown;
+    public Sprite cristyBothUp;
+    public Sprite cristyRightUp;
+    public Sprite cristyLeftUp;
+
+    [Header("Visual independiente de poses de Cristy")]
+
+    public SpriteRenderer cristyPoseSpriteRenderer;
+
+    public Vector3 poseSpriteScale = new Vector3(0.7f, 0.7f, 1f);
+
+    public Vector3 poseSpritePosition = Vector3.zero;
 
     // =====================================================
     // CONTROL DE PANTALLAS
@@ -59,13 +270,14 @@ public class RhythmLaneController : MonoBehaviour
     public RectTransform laneArea;
     public Slider progressBar;
     public Text scoreText;
-    public Text livesText; // Se conserva por compatibilidad, pero el contador visual lo reemplaza.
+    public Text livesText;
     public Text comboText;
 
     [Header("Contador visual de vidas")]
     public RectTransform livesContainer;
-    [Tooltip("Asignar los cinco Image en orden: Life1, Life2, Life3, Life4, Life5.")]
+
     public Image[] lifeIcons;
+
     public Sprite activeLifeSprite;
     public Sprite inactiveLifeSprite;
 
@@ -75,60 +287,52 @@ public class RhythmLaneController : MonoBehaviour
 
     [Header("Configuración de notas")]
     public RectTransform hitMarker;
-    public Image notePrefab;
+    public DiamondNoteGraphic notePrefab;
 
     public float noteSpeed = 350f;
 
     [FormerlySerializedAs("spawnInterval")]
     [Min(0.1f)]
-    [Tooltip("Intervalo entre poses durante la primera fase (0-30 s).")]
     public float stage1SpawnInterval = 2f;
 
     [Min(0.1f)]
-    [Tooltip("Intervalo entre poses durante la segunda fase (30-60 s).")]
     public float stage2SpawnInterval = 1.5f;
 
     [Min(0.1f)]
-    [Tooltip("Intervalo entre poses durante la tercera fase (60-90 s).")]
     public float stage3SpawnInterval = 1.25f;
 
     public float noteSize = 40f;
-    public float hitWindowPixels = 45f;
+    public float hitWindowPixels = 80f;
 
     private float currentSpawnInterval = 1.3f;
 
     [Header("Poses combinadas (dos colores simultáneos)")]
+
     [Range(0f, 1f)]
-    [Tooltip("Probabilidad de una pose de dos colores simultáneos. Se mantiene baja.")]
     public float combinedNoteChance = 0.08f;
 
     public int pointsPerCombinedHit = 100;
-
-    [Tooltip("Tiempo máximo entre las dos teclas de una pose combinada.")]
     public float chordWindow = 0.15f;
 
     [Header("Seguidillas rápidas (notas individuales consecutivas)")]
+
     [Range(0f, 1f)]
-    [Tooltip("Probabilidad de iniciar una seguidilla durante la fase 1 (0-30 s).")]
     public float stage1SequenceChance = 0.02f;
 
     [Range(0f, 1f)]
-    [Tooltip("Probabilidad de iniciar una seguidilla durante la fase 2 (30-60 s).")]
     public float stage2SequenceChance = 0.10f;
 
     [Range(0f, 1f)]
-    [Tooltip("Probabilidad de iniciar una seguidilla durante la fase 3 (60-90 s).")]
     public float stage3SequenceChance = 0.18f;
 
     [Range(0f, 1f)]
-    [Tooltip("Probabilidad de que la seguidilla tenga tres notas en lugar de dos.")]
     public float tripleSequenceChance = 0.35f;
 
     [Min(0.1f)]
-    [Tooltip("Tiempo entre notas de una misma seguidilla.")]
     public float rapidSequenceSpawnInterval = 0.45f;
 
-    private List<RhythmNote> activeNotes = new List<RhythmNote>();
+    private List<RhythmNote> activeNotes =
+        new List<RhythmNote>();
 
     private float spawnTimer = 0f;
 
@@ -137,10 +341,7 @@ public class RhythmLaneController : MonoBehaviour
     // =====================================================
 
     [Header("Configuración del nivel")]
-    [Tooltip("Duración total de la partida en segundos.")]
     public float levelDuration = 90f;
-
-    [Tooltip("Duración de cada etapa de dificultad en segundos.")]
     public float difficultyStageDuration = 30f;
 
     public int maxLives = 5;
@@ -193,9 +394,34 @@ public class RhythmLaneController : MonoBehaviour
             ray
         };
 
+        platformZones = new PlatformZoneVisual[]
+        {
+            auraPlatformZone,
+            nyxPlatformZone,
+            pulsePlatformZone,
+            rayPlatformZone
+        };
+
+        foreach (PlatformZoneVisual zone in platformZones)
+        {
+            if (zone != null)
+                zone.Initialize();
+        }
+
+        if (cristySprite != null && cristyAnimator == null)
+        {
+            cristyAnimator = cristySprite.GetComponent<Animator>();
+        }
+
+        if (cristyPoseSpriteRenderer != null)
+        {
+            cristyPoseSpriteRenderer.enabled = false;
+            cristyPoseSpriteRenderer.sprite = null;
+            ApplyPoseSpriteTransform();
+        }
+
         InitializeLivesUI();
 
-        // El contador numérico anterior queda reemplazado por los cristales.
         if (livesText != null)
             livesText.gameObject.SetActive(false);
 
@@ -206,14 +432,14 @@ public class RhythmLaneController : MonoBehaviour
 
     private void Update()
     {
+        UpdatePlatformZones();
+
         if (!gameStarted || levelFinished)
             return;
 
         elapsedTime += Time.deltaTime;
 
-        // Actualizar la dificultad según el tiempo transcurrido.
         UpdateDifficulty();
-
         UpdateLevelProgress();
         UpdateNotes();
 
@@ -240,6 +466,78 @@ public class RhythmLaneController : MonoBehaviour
         if (elapsedTime >= levelDuration)
         {
             WinGame();
+        }
+    }
+
+    // =====================================================
+    // ILUMINACIÓN DE LA PLATAFORMA
+    // =====================================================
+
+    private void UpdatePlatformZones()
+    {
+        if (platformZones == null)
+            return;
+
+        foreach (PlatformZoneVisual zone in platformZones)
+        {
+            if (zone != null)
+            {
+                zone.UpdateVisual(Time.deltaTime, blinkInterval);
+            }
+        }
+    }
+
+    private PlatformZoneVisual GetPlatformZone(
+        RhythmCharacter character)
+    {
+        if (character == null)
+            return null;
+
+        if (character == aura)
+            return auraPlatformZone;
+
+        if (character == nyx)
+            return nyxPlatformZone;
+
+        if (character == pulse)
+            return pulsePlatformZone;
+
+        if (character == ray)
+            return rayPlatformZone;
+
+        return null;
+    }
+
+    private void TriggerPlatformSuccess(RhythmCharacter character)
+    {
+        PlatformZoneVisual zone = GetPlatformZone(character);
+
+        if (zone != null)
+            zone.TriggerSuccess();
+    }
+
+    private void TriggerPlatformMiss(RhythmCharacter character)
+    {
+        PlatformZoneVisual zone = GetPlatformZone(character);
+
+        if (zone == null)
+            return;
+
+        float totalBlinkDuration =
+            blinkInterval * Mathf.Max(1, blinkCount) * 2f;
+
+        zone.TriggerMiss(totalBlinkDuration);
+    }
+
+    private void RestorePlatformZones()
+    {
+        if (platformZones == null)
+            return;
+
+        foreach (PlatformZoneVisual zone in platformZones)
+        {
+            if (zone != null)
+                zone.Initialize();
         }
     }
 
@@ -290,10 +588,10 @@ public class RhythmLaneController : MonoBehaviour
         reactionCharacter = null;
         reactionCharacter2 = null;
 
-        // Comenzamos siempre en la primera etapa.
         UpdateDifficulty();
 
         RestoreCharacterColors();
+        RestorePlatformZones();
 
         if (progressBar != null)
             progressBar.value = 0f;
@@ -321,23 +619,21 @@ public class RhythmLaneController : MonoBehaviour
         if (characters.Length < 2)
             return;
 
-        // Si una seguidilla está en curso, generar la siguiente nota individual.
         if (pendingSequence.Count > 0)
         {
             RhythmCharacter nextCharacter = pendingSequence[0];
             pendingSequence.RemoveAt(0);
-            CreateSingleNote(nextCharacter);
+
+            CreateSingleNote(nextCharacter, false);
             return;
         }
 
-        // Las seguidillas tienen prioridad sobre las poses simultáneas.
         if (Random.value < GetCurrentSequenceChance())
         {
             PrepareSequence();
             return;
         }
 
-        // Las poses de dos colores simultáneos conservan una probabilidad baja.
         if (Random.value < combinedNoteChance)
         {
             CreateCombinedNote();
@@ -347,7 +643,7 @@ public class RhythmLaneController : MonoBehaviour
         RhythmCharacter character =
             characters[Random.Range(0, characters.Length)];
 
-        CreateSingleNote(character);
+        CreateSingleNote(character, true);
     }
 
     private float GetCurrentSequenceChance()
@@ -373,7 +669,6 @@ public class RhythmLaneController : MonoBehaviour
             ? 3
             : 2;
 
-        // Mezclar personajes para que la seguidilla use colores diferentes.
         List<RhythmCharacter> availableCharacters =
             new List<RhythmCharacter>(characters);
 
@@ -391,47 +686,261 @@ public class RhythmLaneController : MonoBehaviour
         for (int i = 0; i < sequenceLength; i++)
             pendingSequence.Add(availableCharacters[i]);
 
-        // La primera nota de la seguidilla aparece ahora.
         RhythmCharacter firstCharacter = pendingSequence[0];
         pendingSequence.RemoveAt(0);
-        CreateSingleNote(firstCharacter);
+
+        CreateSingleNote(firstCharacter, false);
     }
 
-    private void CreateSingleNote(RhythmCharacter character)
+    // =====================================================
+    // CREAR NOTAS VISUALES
+    // =====================================================
+
+    private RhythmNote CreateNote(
+        RhythmCharacter firstCharacter,
+        RhythmCharacter secondCharacter = null,
+        bool allowHandPose = true)
+    {
+        if (notePrefab == null || laneArea == null)
+            return null;
+
+        DiamondNoteGraphic newGraphic =
+            Instantiate(notePrefab, laneArea);
+
+        RectTransform noteRect = newGraphic.rectTransform;
+        noteRect.sizeDelta = new Vector2(noteSize, noteSize);
+
+        float spawnX = laneArea.rect.width / 2f + noteSize;
+        noteRect.anchoredPosition = new Vector2(spawnX, 0f);
+
+        newGraphic.raycastTarget = false;
+
+        ConfigureNoteGraphic(
+            newGraphic,
+            firstCharacter,
+            secondCharacter
+        );
+
+        RhythmNote rhythmNote = new RhythmNote();
+
+        rhythmNote.rectTransform = noteRect;
+        rhythmNote.graphic = newGraphic;
+        rhythmNote.character = firstCharacter;
+        rhythmNote.character2 = secondCharacter;
+
+        rhythmNote.handPoseIcon =
+            newGraphic.GetComponentInChildren<Image>(true);
+
+        ConfigureHandPose(rhythmNote, allowHandPose);
+
+        activeNotes.Add(rhythmNote);
+
+        return rhythmNote;
+    }
+
+    // =====================================================
+    // CONFIGURAR POSE DE BRAZOS DE LA NOTA
+    // =====================================================
+
+    private void ConfigureHandPose(
+        RhythmNote note,
+        bool allowHandPose)
+    {
+        if (note == null)
+            return;
+
+        note.handPose = HandPose.None;
+
+        if (note.handPoseIcon != null)
+        {
+            note.handPoseIcon.gameObject.SetActive(false);
+        }
+
+        if (!useHandPoses || !allowHandPose || note.character2 != null)
+            return;
+
+        if (Random.value >= handPoseChance)
+            return;
+
+        note.handPose = (HandPose)Random.Range(0, 4);
+
+        Sprite selectedIcon = GetHandPoseIcon(note.handPose);
+
+        if (selectedIcon == null)
+        {
+            Debug.LogWarning(
+                "Falta asignar el icono correspondiente a la pose: " +
+                note.handPose
+            );
+
+            note.handPose = HandPose.None;
+            return;
+        }
+
+        if (note.handPoseIcon == null)
+        {
+            Debug.LogWarning(
+                "No se encontró un componente Image hijo en el prefab Note."
+            );
+
+            note.handPose = HandPose.None;
+            return;
+        }
+
+        note.handPoseIcon.sprite = selectedIcon;
+        note.handPoseIcon.preserveAspect = true;
+        note.handPoseIcon.raycastTarget = false;
+        note.handPoseIcon.gameObject.SetActive(true);
+    }
+
+    private Sprite GetHandPoseIcon(HandPose pose)
+    {
+        switch (pose)
+        {
+            case HandPose.BothDown:
+                return iconBothDown;
+
+            case HandPose.BothUp:
+                return iconBothUp;
+
+            case HandPose.RightUp:
+                return iconRightUp;
+
+            case HandPose.LeftUp:
+                return iconLeftUp;
+
+            default:
+                return null;
+        }
+    }
+
+    private Sprite GetCristyPoseSprite(HandPose pose)
+    {
+        switch (pose)
+        {
+            case HandPose.BothDown:
+                return cristyBothDown;
+
+            case HandPose.BothUp:
+                return cristyBothUp;
+
+            case HandPose.RightUp:
+                return cristyRightUp;
+
+            case HandPose.LeftUp:
+                return cristyLeftUp;
+
+            default:
+                return null;
+        }
+    }
+
+    // =====================================================
+    // CONFIGURAR VISUAL DE POSE DE CRISTY
+    // =====================================================
+
+    private void ApplyPoseSpriteTransform()
+    {
+        if (cristyPoseSpriteRenderer == null)
+            return;
+
+        Transform poseTransform = cristyPoseSpriteRenderer.transform;
+
+        poseTransform.localScale = poseSpriteScale;
+        poseTransform.localPosition = poseSpritePosition;
+    }
+
+    private void ShowCristyPose(HandPose pose, Color reactionColor)
+    {
+        Sprite poseSprite = GetCristyPoseSprite(pose);
+
+        if (poseSprite == null)
+        {
+            Debug.LogWarning(
+                "Falta asignar el sprite de Cristy para la pose: " + pose
+            );
+
+            RestoreCristyAnimation();
+            return;
+        }
+
+        if (cristyPoseSpriteRenderer == null)
+        {
+            Debug.LogWarning(
+                "No está asignado Cristy Pose Sprite Renderer."
+            );
+
+            RestoreCristyAnimation();
+            return;
+        }
+
+        ApplyPoseSpriteTransform();
+
+        cristyPoseSpriteRenderer.sprite = poseSprite;
+        cristyPoseSpriteRenderer.color = reactionColor;
+        cristyPoseSpriteRenderer.enabled = true;
+
+        if (cristySprite != null)
+        {
+            cristySprite.enabled = false;
+        }
+    }
+
+    // =====================================================
+    // CONFIGURAR ROMBO DE COLORES
+    // =====================================================
+
+    private void ConfigureNoteGraphic(
+        DiamondNoteGraphic graphic,
+        RhythmCharacter firstCharacter,
+        RhythmCharacter secondCharacter)
+    {
+        if (graphic == null)
+            return;
+
+        Color pulseColor = pulse != null ? pulse.noteColor : Color.white;
+        Color rayColor = ray != null ? ray.noteColor : Color.white;
+        Color nyxColor = nyx != null ? nyx.noteColor : Color.white;
+        Color auraColor = aura != null ? aura.noteColor : Color.white;
+
+        bool pulseActive =
+            firstCharacter == pulse || secondCharacter == pulse;
+
+        bool rayActive =
+            firstCharacter == ray || secondCharacter == ray;
+
+        bool nyxActive =
+            firstCharacter == nyx || secondCharacter == nyx;
+
+        bool auraActive =
+            firstCharacter == aura || secondCharacter == aura;
+
+        graphic.Configure(
+            pulseColor,
+            rayColor,
+            nyxColor,
+            auraColor,
+            pulseActive,
+            rayActive,
+            nyxActive,
+            auraActive
+        );
+    }
+
+    private void CreateSingleNote(
+        RhythmCharacter character,
+        bool allowHandPose = true)
     {
         if (character == null)
             return;
 
-        Image newNote = Instantiate(notePrefab, laneArea);
-
-        RectTransform noteRect = newNote.rectTransform;
-        noteRect.sizeDelta = new Vector2(noteSize, noteSize);
-
-        float spawnX = laneArea.rect.width / 2f + noteSize;
-        noteRect.anchoredPosition = new Vector2(spawnX, 0f);
-
-        RhythmNote rhythmNote = new RhythmNote();
-        rhythmNote.rectTransform = noteRect;
-        rhythmNote.image = newNote;
-        rhythmNote.character = character;
-
-        newNote.color = character.noteColor;
-        activeNotes.Add(rhythmNote);
+        CreateNote(character, null, allowHandPose);
     }
 
     private void CreateCombinedNote()
     {
-        Image newNote = Instantiate(notePrefab, laneArea);
-
-        RectTransform noteRect = newNote.rectTransform;
-        noteRect.sizeDelta = new Vector2(noteSize, noteSize);
-
-        float spawnX = laneArea.rect.width / 2f + noteSize;
-        noteRect.anchoredPosition = new Vector2(spawnX, 0f);
-
-        RhythmNote rhythmNote = new RhythmNote();
-        rhythmNote.rectTransform = noteRect;
-        rhythmNote.image = newNote;
+        if (characters == null || characters.Length < 2)
+            return;
 
         int firstIndex = Random.Range(0, characters.Length);
         int secondIndex = Random.Range(0, characters.Length - 1);
@@ -439,81 +948,10 @@ public class RhythmLaneController : MonoBehaviour
         if (secondIndex >= firstIndex)
             secondIndex++;
 
-        rhythmNote.character = characters[firstIndex];
-        rhythmNote.character2 = characters[secondIndex];
+        RhythmCharacter firstCharacter = characters[firstIndex];
+        RhythmCharacter secondCharacter = characters[secondIndex];
 
-        CreateCombinedVisual(
-            newNote,
-            rhythmNote.character.noteColor,
-            rhythmNote.character2.noteColor
-        );
-
-        activeNotes.Add(rhythmNote);
-    }
-
-    private void CreateCombinedVisual(
-        Image rootImage,
-        Color firstColor,
-        Color secondColor)
-    {
-        rootImage.enabled = false;
-
-        Sprite noteSprite = rootImage.sprite;
-
-        // Mitad izquierda.
-        Image leftImage = CreateHalfImage(
-            rootImage.rectTransform,
-            noteSprite,
-            "LeftColor",
-            firstColor
-        );
-
-        RectTransform leftRect = leftImage.rectTransform;
-
-        leftRect.anchorMin = new Vector2(0f, 0f);
-        leftRect.anchorMax = new Vector2(0.5f, 1f);
-        leftRect.offsetMin = Vector2.zero;
-        leftRect.offsetMax = Vector2.zero;
-
-        // Mitad derecha.
-        Image rightImage = CreateHalfImage(
-            rootImage.rectTransform,
-            noteSprite,
-            "RightColor",
-            secondColor
-        );
-
-        RectTransform rightRect = rightImage.rectTransform;
-
-        rightRect.anchorMin = new Vector2(0.5f, 0f);
-        rightRect.anchorMax = new Vector2(1f, 1f);
-        rightRect.offsetMin = Vector2.zero;
-        rightRect.offsetMax = Vector2.zero;
-    }
-
-    private Image CreateHalfImage(
-        RectTransform parent,
-        Sprite sprite,
-        string objectName,
-        Color color)
-    {
-        GameObject halfObject = new GameObject(
-            objectName,
-            typeof(RectTransform),
-            typeof(CanvasRenderer),
-            typeof(Image)
-        );
-
-        halfObject.transform.SetParent(parent, false);
-
-        Image halfImage = halfObject.GetComponent<Image>();
-
-        halfImage.sprite = sprite;
-        halfImage.color = color;
-        halfImage.raycastTarget = false;
-        halfImage.type = Image.Type.Simple;
-
-        return halfImage;
+        CreateNote(firstCharacter, secondCharacter, false);
     }
 
     // =====================================================
@@ -583,10 +1021,6 @@ public class RhythmLaneController : MonoBehaviour
             bool firstKeyDown =
                 Input.GetKeyDown(note.character.key);
 
-            // ---------------------------------------------
-            // POSE NORMAL
-            // ---------------------------------------------
-
             if (note.character2 == null)
             {
                 if (firstKeyDown)
@@ -598,28 +1032,21 @@ public class RhythmLaneController : MonoBehaviour
                 continue;
             }
 
-            // ---------------------------------------------
-            // POSE COMBINADA
-            // ---------------------------------------------
-
             bool secondKeyDown =
                 Input.GetKeyDown(note.character2.key);
 
-            // Ambas teclas en el mismo frame.
             if (firstKeyDown && secondKeyDown)
             {
                 ResolveHit(note);
                 return;
             }
 
-            // Comprobar si expiró la primera pulsación.
             if (note.pendingCharacter != null &&
                 Time.time - note.pendingTime > chordWindow)
             {
                 note.pendingCharacter = null;
             }
 
-            // Primera tecla.
             if (note.pendingCharacter == null)
             {
                 if (firstKeyDown)
@@ -638,7 +1065,6 @@ public class RhythmLaneController : MonoBehaviour
             }
             else
             {
-                // Esperar la segunda tecla.
                 if (note.pendingCharacter == note.character &&
                     secondKeyDown)
                 {
@@ -665,7 +1091,6 @@ public class RhythmLaneController : MonoBehaviour
         if (note == null || !activeNotes.Contains(note))
             return;
 
-        // Puntaje según el tipo de pose.
         if (note.character2 != null)
             score += pointsPerCombinedHit;
         else
@@ -675,8 +1100,8 @@ public class RhythmLaneController : MonoBehaviour
 
         activeNotes.Remove(note);
 
-        if (note.image != null)
-            Destroy(note.image.gameObject);
+        if (note.graphic != null)
+            Destroy(note.graphic.gameObject);
 
         reactionCharacter = note.character;
         reactionCharacter2 = note.character2;
@@ -686,7 +1111,6 @@ public class RhythmLaneController : MonoBehaviour
 
         reactionTimer = successDisplayTime;
 
-        // Primer personaje.
         if (reactionCharacter != null &&
             reactionCharacter.sprite != null)
         {
@@ -695,7 +1119,6 @@ public class RhythmLaneController : MonoBehaviour
                 reactionCharacter.noteColor;
         }
 
-        // Segundo personaje, si es una pose combinada.
         if (reactionCharacter2 != null &&
             reactionCharacter2.sprite != null)
         {
@@ -704,14 +1127,17 @@ public class RhythmLaneController : MonoBehaviour
                 reactionCharacter2.noteColor;
         }
 
-        // Cristy toma el color normal o la mezcla de ambos.
+        // Iluminar el sector correspondiente de la plataforma.
+        TriggerPlatformSuccess(reactionCharacter);
+        TriggerPlatformSuccess(reactionCharacter2);
+
         if (cristySprite != null)
         {
-            cristySprite.enabled = true;
+            Color reactionColor;
 
             if (reactionCharacter2 != null)
             {
-                cristySprite.color = Color.Lerp(
+                reactionColor = Color.Lerp(
                     reactionCharacter.noteColor,
                     reactionCharacter2.noteColor,
                     0.5f
@@ -719,8 +1145,19 @@ public class RhythmLaneController : MonoBehaviour
             }
             else
             {
-                cristySprite.color =
-                    reactionCharacter.noteColor;
+                reactionColor = reactionCharacter.noteColor;
+            }
+
+            cristySprite.enabled = true;
+
+            if (note.handPose != HandPose.None)
+            {
+                ShowCristyPose(note.handPose, reactionColor);
+            }
+            else
+            {
+                RestoreCristyAnimation();
+                cristySprite.color = reactionColor;
             }
         }
 
@@ -738,11 +1175,10 @@ public class RhythmLaneController : MonoBehaviour
 
         activeNotes.Remove(note);
 
-        if (note.image != null)
-            Destroy(note.image.gameObject);
+        if (note.graphic != null)
+            Destroy(note.graphic.gameObject);
 
         lives--;
-
         combo = 0;
 
         reactionCharacter = note.character;
@@ -753,10 +1189,8 @@ public class RhythmLaneController : MonoBehaviour
 
         blinkVisible = true;
         currentBlinkCount = 0;
-
         blinkTimer = 0f;
 
-        // Primer personaje.
         if (reactionCharacter != null &&
             reactionCharacter.sprite != null)
         {
@@ -764,7 +1198,6 @@ public class RhythmLaneController : MonoBehaviour
             reactionCharacter.sprite.color = missColor;
         }
 
-        // Segundo personaje, si corresponde.
         if (reactionCharacter2 != null &&
             reactionCharacter2.sprite != null)
         {
@@ -772,8 +1205,14 @@ public class RhythmLaneController : MonoBehaviour
             reactionCharacter2.sprite.color = missColor;
         }
 
+        // Hacer parpadear los sectores correspondientes.
+        TriggerPlatformMiss(reactionCharacter);
+        TriggerPlatformMiss(reactionCharacter2);
+
         if (cristySprite != null)
         {
+            RestoreCristyAnimation();
+
             cristySprite.enabled = true;
             cristySprite.color = missColor;
         }
@@ -813,7 +1252,6 @@ public class RhythmLaneController : MonoBehaviour
         if (blinkTimer >= blinkInterval)
         {
             blinkTimer = 0f;
-
             blinkVisible = !blinkVisible;
 
             Color blinkColor =
@@ -853,6 +1291,28 @@ public class RhythmLaneController : MonoBehaviour
     }
 
     // =====================================================
+    // RESTAURAR ANIMACIÓN DE CRISTY
+    // =====================================================
+
+    private void RestoreCristyAnimation()
+    {
+        if (cristyPoseSpriteRenderer != null)
+        {
+            cristyPoseSpriteRenderer.enabled = false;
+        }
+
+        if (cristySprite != null)
+        {
+            cristySprite.enabled = true;
+        }
+
+        if (cristyAnimator != null)
+        {
+            cristyAnimator.enabled = true;
+        }
+    }
+
+    // =====================================================
     // RESTAURAR COLORES
     // =====================================================
 
@@ -872,8 +1332,12 @@ public class RhythmLaneController : MonoBehaviour
 
         if (cristySprite != null)
         {
-            cristySprite.enabled = true;
+            RestoreCristyAnimation();
             cristySprite.color = Color.white;
+        }
+        else if (cristyPoseSpriteRenderer != null)
+        {
+            cristyPoseSpriteRenderer.enabled = false;
         }
     }
 
@@ -900,8 +1364,6 @@ public class RhythmLaneController : MonoBehaviour
 
     private void InitializeLivesUI()
     {
-        // Si no se asignó el array manualmente, tomar los Image
-        // que estén dentro de LivesContainer, respetando el orden de la jerarquía.
         if ((lifeIcons == null || lifeIcons.Length == 0) &&
             livesContainer != null)
         {
@@ -911,9 +1373,9 @@ public class RhythmLaneController : MonoBehaviour
         if (lifeIcons == null || lifeIcons.Length == 0)
         {
             Debug.LogWarning(
-                "No se encontraron los cristales del contador de vidas. " +
-                "Asigná los Life1-Live5 en Life Icons o colocá sus Image dentro de LivesContainer."
+                "No se encontraron los cristales del contador de vidas."
             );
+
             return;
         }
 
@@ -939,7 +1401,6 @@ public class RhythmLaneController : MonoBehaviour
             if (lifeIcon == null)
                 continue;
 
-            // Ocultar iconos que excedan la cantidad máxima de vidas.
             bool isWithinMaxLives = i < maxLives;
             lifeIcon.gameObject.SetActive(isWithinMaxLives);
 
@@ -1016,6 +1477,8 @@ public class RhythmLaneController : MonoBehaviour
         successReaction = false;
 
         RestoreCharacterColors();
+        RestorePlatformZones();
+
         UpdateUI();
 
         if (screenController != null)
@@ -1038,8 +1501,8 @@ public class RhythmLaneController : MonoBehaviour
     {
         foreach (RhythmNote note in activeNotes)
         {
-            if (note != null && note.image != null)
-                Destroy(note.image.gameObject);
+            if (note != null && note.graphic != null)
+                Destroy(note.graphic.gameObject);
         }
 
         activeNotes.Clear();
