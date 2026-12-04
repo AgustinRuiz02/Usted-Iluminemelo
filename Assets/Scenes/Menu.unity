@@ -5336,7 +5336,7 @@ MonoBehaviour:
   menuSceneName: Menu
   menuPromptText: {fileID: 1731389271}
   menuPrompt: PRESIONE CUALQUIER COLOR PARA COMENZAR
-  startKeys: 2d0000002c0000002e0000006e000000
+  startKeys: 2f0000002c0000002e0000006e000000
   rhythmController: {fileID: 0}
   comicPanel: {fileID: 0}
   loadingPanel: {fileID: 0}

@@ -271,7 +271,8 @@ public class RhythmLaneController : MonoBehaviour
     public Slider progressBar;
     public Text scoreText;
     public Text livesText;
-    public Text comboText;
+    public GameObject livesBackground;
+    
 
     [Header("Contador visual de vidas")]
     public RectTransform livesContainer;
@@ -595,6 +596,9 @@ public class RhythmLaneController : MonoBehaviour
 
         if (progressBar != null)
             progressBar.value = 0f;
+
+        if (livesBackground != null)
+            livesBackground.SetActive(true);
 
         UpdateUI();
     }
@@ -1439,8 +1443,7 @@ public class RhythmLaneController : MonoBehaviour
 
         UpdateLivesDisplay();
 
-        if (comboText != null)
-            comboText.text = "Combo: x" + combo.ToString();
+    
 
         if (progressBar != null && levelDuration > 0f)
         {
