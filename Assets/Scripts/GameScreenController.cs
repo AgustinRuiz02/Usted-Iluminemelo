@@ -1,3 +1,4 @@
+
 using System.Collections;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -10,7 +11,6 @@ public class GameScreenController : MonoBehaviour
     // =====================================================
 
     [Header("Modo de funcionamiento")]
-    [Tooltip("Activar en la escena Menu. Desactivar en GameScene.")]
     public bool isMenuScene = false;
 
     [Header("Nombres de escenas")]
@@ -25,7 +25,6 @@ public class GameScreenController : MonoBehaviour
     public Text menuPromptText;
     public string menuPrompt = "PRESIONE CUALQUIER COLOR PARA COMENZAR";
 
-    [Tooltip("Estas teclas deben coincidir con las asignadas a Aura, Nyx, Pulse y Ray.")]
     public KeyCode[] startKeys =
     {
         KeyCode.Minus,
@@ -50,13 +49,30 @@ public class GameScreenController : MonoBehaviour
     public GameObject victoryPanel;
     public GameObject defeatPanel;
 
-    [Header("Elementos que se muestran durante el gameplay")]
-    [Tooltip("Asignar LaneArea, ProgressBar, LivesContainer, ScoreText y ComboText.")]
+    [Header("Elementos del gameplay")]
     public GameObject[] gameplayElements;
 
     [Header("Puntaje final")]
     public Text victoryScoreText;
     public Text defeatScoreText;
+
+    // =====================================================
+    // ANIMACIÓN DEL CÓMIC
+    // =====================================================
+
+    [Header("Viñetas de la página izquierda")]
+    public RectTransform[] leftComicPanels;
+
+    [Header("Viñetas de la página derecha")]
+    public RectTransform[] rightComicPanels;
+
+    [Header("Configuración de animación")]
+    [Min(0f)] public float comicSlideDuration = 0.5f;
+    [Min(0f)] public float comicPanelInterval = 0.15f;
+    [Min(0f)] public float comicSlideDistance = 1400f;
+
+    private Vector2[] leftOriginalPositions;
+    private Vector2[] rightOriginalPositions;
 
     // =====================================================
     // DURACIONES
@@ -129,7 +145,7 @@ public class GameScreenController : MonoBehaviour
     }
 
     // =====================================================
-    // SECUENCIA DE PANTALLAS DE GAME SCENE
+    // SECUENCIA DE PANTALLAS
     // =====================================================
 
     private void InitializeGameScene()
@@ -150,12 +166,19 @@ public class GameScreenController : MonoBehaviour
             return;
         }
 
+        CacheComicPositions();
+
         StartCoroutine(PlayIntroductionSequence());
     }
 
     private IEnumerator PlayIntroductionSequence()
     {
         SetPanel(comicPanel, true);
+
+        // Primero izquierda y después derecha
+        yield return StartCoroutine(AnimateComicPanels());
+
+        // Tiempo para leer el cómic completo
         yield return new WaitForSeconds(comicDuration);
 
         SetPanel(comicPanel, false);
@@ -171,6 +194,215 @@ public class GameScreenController : MonoBehaviour
 
         if (rhythmController != null)
             rhythmController.StartGame();
+    }
+
+    // =====================================================
+    // ANIMACIÓN DE VIÑETAS
+    // =====================================================
+
+    private void CacheComicPositions()
+    {
+        leftOriginalPositions = GetOriginalPositions(leftComicPanels);
+        rightOriginalPositions = GetOriginalPositions(rightComicPanels);
+    }
+
+    private Vector2[] GetOriginalPositions(RectTransform[] panels)
+    {
+        if (panels == null)
+            return new Vector2[0];
+
+        Vector2[] positions = new Vector2[panels.Length];
+
+        for (int i = 0; i < panels.Length; i++)
+        {
+            if (panels[i] != null)
+                positions[i] = panels[i].anchoredPosition;
+        }
+
+        return positions;
+    }
+
+    // =====================================================
+    // ANIMACIÓN SECUENCIAL DE LAS DOS PÁGINAS
+    // =====================================================
+
+    private IEnumerator AnimateComicPanels()
+    {
+        // Preparar ambas páginas fuera de pantalla
+        PreparePanelsForAnimation(
+            leftComicPanels,
+            leftOriginalPositions,
+            -1f
+        );
+
+        PreparePanelsForAnimation(
+            rightComicPanels,
+            rightOriginalPositions,
+            1f
+        );
+
+        // PRIMERO: entran las viñetas de la página izquierda
+        yield return StartCoroutine(
+            AnimateSinglePage(
+                leftComicPanels,
+                leftOriginalPositions,
+                -1f
+            )
+        );
+
+        // SEGUNDO: entran las viñetas de la página derecha
+        yield return StartCoroutine(
+            AnimateSinglePage(
+                rightComicPanels,
+                rightOriginalPositions,
+                1f
+            )
+        );
+
+        // Asegurar posiciones finales
+        RestorePanelPositions(
+            leftComicPanels,
+            leftOriginalPositions
+        );
+
+        RestorePanelPositions(
+            rightComicPanels,
+            rightOriginalPositions
+        );
+    }
+
+    // =====================================================
+    // ANIMAR UNA PÁGINA COMPLETA
+    // =====================================================
+
+    private IEnumerator AnimateSinglePage(
+        RectTransform[] panels,
+        Vector2[] originalPositions,
+        float direction
+    )
+    {
+        float totalTime = GetAnimationTotalTime(panels);
+        float elapsed = 0f;
+
+        while (elapsed < totalTime)
+        {
+            AnimatePage(
+                panels,
+                originalPositions,
+                direction,
+                elapsed
+            );
+
+            elapsed += Time.deltaTime;
+            yield return null;
+        }
+
+        RestorePanelPositions(
+            panels,
+            originalPositions
+        );
+    }
+
+    // =====================================================
+    // PREPARAR VIÑETAS FUERA DE PANTALLA
+    // =====================================================
+
+    private void PreparePanelsForAnimation(
+        RectTransform[] panels,
+        Vector2[] originalPositions,
+        float direction
+    )
+    {
+        if (panels == null)
+            return;
+
+        for (int i = 0; i < panels.Length; i++)
+        {
+            if (panels[i] == null)
+                continue;
+
+            Vector2 startPosition = originalPositions[i];
+
+            startPosition.x += comicSlideDistance * direction;
+
+            panels[i].anchoredPosition = startPosition;
+        }
+    }
+
+    // =====================================================
+    // CALCULAR DURACIÓN DE UNA PÁGINA
+    // =====================================================
+
+    private float GetAnimationTotalTime(RectTransform[] panels)
+    {
+        if (panels == null || panels.Length == 0)
+            return 0f;
+
+        float lastDelay = (panels.Length - 1) * comicPanelInterval;
+
+        return lastDelay + comicSlideDuration;
+    }
+
+    // =====================================================
+    // DESPLAZAR VIÑETAS
+    // =====================================================
+
+    private void AnimatePage(
+        RectTransform[] panels,
+        Vector2[] originalPositions,
+        float direction,
+        float elapsed
+    )
+    {
+        if (panels == null)
+            return;
+
+        for (int i = 0; i < panels.Length; i++)
+        {
+            if (panels[i] == null)
+                continue;
+
+            float delay = i * comicPanelInterval;
+
+            float progress;
+
+            if (comicSlideDuration <= 0f)
+                progress = elapsed >= delay ? 1f : 0f;
+            else
+                progress = Mathf.Clamp01(
+                    (elapsed - delay) / comicSlideDuration
+                );
+
+            progress = Mathf.SmoothStep(0f, 1f, progress);
+
+            Vector2 startPosition = originalPositions[i];
+            startPosition.x += comicSlideDistance * direction;
+
+            panels[i].anchoredPosition = Vector2.Lerp(
+                startPosition,
+                originalPositions[i],
+                progress
+            );
+        }
+    }
+
+    // =====================================================
+    // RESTAURAR POSICIONES
+    // =====================================================
+
+    private void RestorePanelPositions(
+        RectTransform[] panels,
+        Vector2[] originalPositions
+    )
+    {
+        if (panels == null)
+            return;
+
+        for (int i = 0; i < panels.Length; i++)
+        {
+            if (panels[i] != null)
+                panels[i].anchoredPosition = originalPositions[i];
+        }
     }
 
     // =====================================================
